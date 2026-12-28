@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Consumo do Claude</title>
+<style>
+:root{color-scheme:light;--bg:#f5f5f4;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e4e4e2;--s1:#257de0;--s2:#f47230;--s3:#00b894;--t0:#cce3fd;--warn:#fbb315;--serious:#f18a59;--crit:#dc3c3d;--soft:#fdeceb}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--s1:#338ced;--s2:#e76624;--s3:#00a888;--t0:#17304d;--soft:#3a1c1c}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:960px;margin:auto;padding:28px 20px 48px;display:grid;gap:16px}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+h1{font-size:22px;margin:0}h2{font-size:15px;margin:0;font-weight:600}
+.muted{color:var(--ink2);font-size:13px}
+section,.card{background:var(--surface);border-radius:12px;padding:20px;min-width:0}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px}
+.big{font-size:52px;line-height:1.15;font-weight:600}.row{display:flex;flex-wrap:wrap;gap:8px 14px;justify-content:space-between;align-items:center}
+.state{font-size:13px;font-weight:600}
+.meter{position:relative;height:12px;border-radius:6px;background:color-mix(in srgb,var(--c) 22%,var(--surface));margin:10px 0 14px}
+.fill{height:100%;border-radius:6px;background:var(--c)}
+.tick{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink2);opacity:.6}
+#banner{background:var(--soft);border-left:4px solid var(--crit);border-radius:8px;padding:14px 18px;font-weight:600}
+#erro{background:var(--surface);border-left:4px solid var(--warn);border-radius:8px;padding:14px 18px}
+button,input{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--grid);border-radius:8px;padding:6px 12px}
+button{cursor:pointer}button:hover{border-color:var(--ink2)}button[aria-pressed=true]{background:var(--ink);color:var(--surface)}
+:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+input[type=number]{width:76px}form{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;margin-top:12px}
+#plot{position:relative;margin-top:12px}svg{display:block;width:100%;height:240px}svg text{fill:var(--ink2);font-size:12px}
+#tip{position:absolute;top:0;pointer-events:none;background:var(--ink);color:var(--surface);border-radius:8px;padding:6px 10px;font-size:13px;white-space:nowrap}
+.key{display:inline-flex;align-items:center;gap:6px;margin-right:14px;font-size:13px}.key i{width:14px;height:3px;border-radius:2px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}td,th{text-align:left;padding:4px 8px;border-bottom:1px solid var(--grid)}
+details{margin-top:12px}.scroll{max-height:240px;overflow:auto}summary{cursor:pointer;color:var(--ink2);font-size:13px}
+</style></head><body><main>
+<header><div><h1>Consumo do Claude</h1><div class="muted" id="when">Lendo o consumo…</div></div><div><button id="allow" hidden>Avisar neste navegador</button> <button id="refresh">Atualizar agora</button></div></header>
+<div id="banner" role="alert" hidden></div><div id="erro" role="status" hidden></div>
+<div id="cards"></div>
+<section><div class="row"><h2>Histórico de uso</h2><div><button data-h="24" aria-pressed="true">24 horas</button> <button data-h="168" aria-pressed="false">7 dias</button></div></div>
+<div id="legend" style="margin-top:8px"></div><div id="plot"></div>
+<details><summary>Ver em tabela</summary><div class="scroll"><table id="table"></table></div></details></section>
+<section id="avisos"><h2>Avisos</h2><form id="form"><label>Atenção <input type="number" min="1" max="100" required name="a"> %</label><label>Alto <input type="number" min="1" max="100" required name="b"> %</label><label>Crítico <input type="number" min="1" max="100" required name="c"> %</label><label><input type="checkbox" name="n"> Notificar no sistema</label><button>Salvar</button><button type="button" id="test">Testar aviso</button><span class="muted" id="msg" role="status"></span></form></section>
+<div class="muted" id="foot"></div>
+</main><script>
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+let hours=24,data=null,formReady=false;
+// Fora desta máquina (GitHub Pages) a página só lê os números publicados no branch "dados".
+const REMOTE=!['localhost','127.0.0.1'].includes(location.hostname);
+const SOURCE=REMOTE&&`https://raw.githubusercontent.com/${location.hostname.split('.')[0]}/${location.pathname.split('/')[1]}/dados/status.json`;
+const COL=['--s1','--s2','--s3'];
+const fmt=(t,o)=>new Date(t).toLocaleString('pt-BR',o);
+const day=t=>fmt(t,{weekday:'short',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+const left=t=>{const m=Math.max(0,Math.round((t-Date.now())/6e4)),d=Math.floor(m/1440),h=Math.floor(m%1440/60);return d?`${d}d ${h}h`:h?`${h}h ${m%60}min`:`${m}min`};
+const level=p=>data.avisos.filter(a=>p>=a).length;
+const LV=[['Tranquilo','','var(--s1)'],['Atenção','▲ ','var(--warn)'],['Alto','▲ ','var(--serious)'],['Crítico','⛔ ','var(--crit)']];
+const label=k=>k==='sessao'?'5 horas':k==='semana'?'Semanal':k.replace('semana:','Semanal ');
+function render(){
+  const ws=data.windows,late=REMOTE&&Date.now()-data.updatedAt>Math.max(25*6e4,data.intervalo*2500);
+  for(const w of ws)w.old=w.resetsAt&&w.resetsAt<Date.now();
+  $('#when').textContent=data.updatedAt?`Atualizado ${REMOTE?day(data.updatedAt):'às '+fmt(data.updatedAt,{timeStyle:'medium'})}`+(data.simulado?' · DADOS SIMULADOS':''):'Lendo o consumo…';
+  $('#erro').hidden=!data.error;$('#erro').textContent=data.error?data.error+(data.updatedAt?' Os números abaixo são da última leitura.':''):'';
+  if(late){$('#erro').hidden=false;$('#erro').textContent=`Sem leituras novas há ${left(2*Date.now()-data.updatedAt)}. O painel deve estar fechado na máquina que envia os números.`}
+  const hot=ws.filter(w=>!w.old&&level(w.pct)>=2);
+  $('#banner').hidden=!hot.length;$('#banner').textContent=hot.map(w=>`${w.name} em ${w.pct}%`+(w.resetsAt?`, renova em ${left(w.resetsAt)}`:'')).join(' · ');
+  const top=ws.length?Math.max(...ws.map(w=>w.old?0:w.pct)):null;
+  document.title=top==null?'Consumo do Claude':`${level(top)>=2?'⚠ ':''}${top}% · Claude`;
+  $('#cards').innerHTML=ws.map(w=>{const l=w.old?['Desatualizado','','var(--ink2)']:LV[level(w.pct)];return `<div class="card" style="--c:${l[2]}"><div class="row"><h2>${esc(w.name)}</h2><span class="state">${l[1]}${l[0]}</span></div>
+<div class="big">${w.pct}%</div><div class="meter" role="meter" aria-label="${esc(w.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${w.pct}"><div class="fill" style="width:${Math.min(100,w.pct)}%"></div>${data.avisos.map(a=>`<span class="tick" style="left:${a}%" title="Aviso em ${a}%"></span>`).join('')}</div>
+<div>${w.old?'Já renovou. Aguardando nova leitura':w.resetsAt?`Renova em <b>${left(w.resetsAt)}</b> <span class="muted">(${day(w.resetsAt)})</span>`:'Janela ainda não iniciada'}</div>
+<div class="muted">${w.old?'':w.hitsAt?`▲ No ritmo atual, chega a 100% em ${left(w.hitsAt)}, antes de renovar`:w.hitsAt===null?'No ritmo atual, não estoura antes de renovar':'Previsão disponível após mais algumas leituras'}</div></div>`}).join('');
+  if(!formReady){const f=$('#form');[f.a.value,f.b.value,f.c.value]=data.avisos;f.n.checked=data.notificar;formReady=true}
+  $('#foot').textContent=REMOTE?'Os percentuais são da conta inteira, somando todas as máquinas. Podem chegar com até 15 minutos de atraso.':`Os percentuais são da conta inteira, somando todas as máquinas. Nesta máquina (${data.host}): ${data.local['24h']||0} requisições em 24h, ${data.local['7d']||0} em 7 dias.`+(data.publicacao?data.publicacao.erro?` Falha ao enviar para o GitHub: ${data.publicacao.erro}`:` Enviado ao GitHub às ${fmt(data.publicacao.em,{timeStyle:'short'})}.`:'');
+  if(REMOTE)alertHere(ws);
+  chart();
+}
+function chart(){
+  const H=data.history,keys=[...new Set(H.flatMap(s=>Object.keys(s.w)))].sort().slice(0,3),plot=$('#plot');
+  $('#legend').innerHTML=keys.map((k,i)=>`<span class="key"><i style="background:var(${COL[i]})"></i>${esc(label(k))}</span>`).join('');
+  $('#table').innerHTML=`<tr><th>Horário</th>${keys.map(k=>`<th>${esc(label(k))}</th>`).join('')}</tr>`+H.slice(-200).reverse().map(s=>`<tr><td>${day(s.t)}</td>${keys.map(k=>`<td>${s.w[k]??'–'}${s.w[k]==null?'':'%'}</td>`).join('')}</tr>`).join('');
+  if(H.length<2){plot.innerHTML='<p class="muted">O gráfico aparece depois de duas leituras.</p>';return}
+  const W=plot.clientWidth,h=240,L=40,R=12,T=10,B=26,now=Date.now(),t0=Math.max(now-hours*36e5,H[0].t),x=t=>L+(t-t0)/Math.max(1,now-t0)*(W-L-R),y=p=>T+(1-p/100)*(h-T-B);
+  // quebra a linha quando o painel ficou desligado
+  const gap=Math.max(data.intervalo*5e3,(now-t0)/60);
+  const line=k=>{let d='',p=null;for(const s of H){if(s.w[k]==null)continue;d+=(p&&s.t-p<gap?'L':'M')+x(s.t).toFixed(1)+' '+y(s.w[k]).toFixed(1);p=s.t}return d};
+  const n=W<500?3:5,o=now-t0>1728e5?{day:'2-digit',month:'2-digit'}:{hour:'2-digit',minute:'2-digit'};
+  plot.innerHTML=`<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="Uso em percentual ao longo do tempo">${[0,25,50,75,100].map(p=>`<line x1="${L}" x2="${W-R}" y1="${y(p)}" y2="${y(p)}" stroke="var(--grid)"/><text x="${L-6}" y="${y(p)+4}" text-anchor="end">${p}%</text>`).join('')}${Array.from({length:n},(_,i)=>{const t=t0+(now-t0)*i/(n-1);return `<text x="${x(t)}" y="${h-6}" text-anchor="${i?i==n-1?'end':'middle':'start'}">${fmt(t,o)}</text>`}).join('')}${keys.map((k,i)=>`<path d="${line(k)}" fill="none" stroke="var(${COL[i]})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`).join('')}<line id="cross" y1="${T}" y2="${h-B}" stroke="var(--ink2)" visibility="hidden"/></svg><div id="tip" hidden></div>`;
+  plot.onpointermove=e=>{const px=e.clientX-plot.getBoundingClientRect().left,s=H.reduce((a,b)=>Math.abs(x(b.t)-px)<Math.abs(x(a.t)-px)?b:a),c=$('#cross'),tip=$('#tip'),X=x(s.t);c.setAttribute('x1',X);c.setAttribute('x2',X);c.setAttribute('visibility','visible');tip.hidden=false;tip.innerHTML=day(s.t)+keys.map(k=>`<br>${esc(label(k))}: <b>${s.w[k]??'–'}%</b>`).join('');tip.style.left=(X+tip.offsetWidth+16>W?X-tip.offsetWidth-10:X+10)+'px'};
+  plot.onpointerleave=()=>{$('#cross').setAttribute('visibility','hidden');$('#tip').hidden=true};
+}
+function alertHere(ws){
+  const on='Notification'in window&&Notification.permission==='granted';
+  $('#allow').hidden=!('Notification'in window)||Notification.permission!=='default';
+  let st={};try{st=JSON.parse(localStorage.avisos||'{}')}catch{}
+  for(const w of ws){const l=w.old?0:level(w.pct);if(on&&l>(st[w.key]||0))try{new Notification(`Claude: ${w.pct}% do ${w.name.toLowerCase()}`,{body:w.resetsAt?`Renova em ${left(w.resetsAt)}.`:''})}catch{}
+    if(on)st[w.key]=l}
+  localStorage.avisos=JSON.stringify(st);
+}
+async function loadRemote(){try{const r=await fetch(SOURCE+'?t='+Math.floor(Date.now()/6e4));if(!r.ok)throw 0;const d=await r.json();d.history=d.history.filter(s=>s.t>Date.now()-hours*36e5);data=d;render()}catch{$('#erro').hidden=false;$('#erro').textContent='Não consegui ler os números publicados. Vou tentar de novo em um minuto.'}}
+async function load(){if(REMOTE)return loadRemote();try{data=await(await fetch('/api/status?h='+hours)).json();render()}catch{$('#erro').hidden=false;$('#erro').textContent='O painel foi fechado nesta máquina. Abra o iniciar.cmd de novo.'}}
+const post=(u,b)=>fetch(u,{method:'POST',body:b?JSON.stringify(b):undefined});
+$('#refresh').onclick=async e=>{const b=e.currentTarget;b.disabled=true;b.textContent='Lendo…';if(!REMOTE)try{await post('/api/atualizar')}catch{}await load();b.disabled=false;b.textContent='Atualizar agora'};
+document.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{hours=+b.dataset.h;document.querySelectorAll('[data-h]').forEach(o=>o.setAttribute('aria-pressed',o===b));load()});
+$('#test').onclick=async()=>{const r=await(await post('/api/testar')).json();$('#msg').textContent=r.ok?'Aviso enviado. Se não apareceu, veja se o Não Perturbe está ligado.':'O sistema recusou o aviso.'};
+$('#form').onsubmit=async e=>{e.preventDefault();const f=e.target,r=await post('/api/config',{avisos:[f.a.value,f.b.value,f.c.value],notificar:f.n.checked}),j=await r.json();$('#msg').textContent=r.ok?'Salvo.':j.error;if(r.ok){formReady=false;load()}};
+addEventListener('resize',()=>data&&chart());if(REMOTE){$('#avisos').hidden=true;$('#allow').onclick=async()=>{await Notification.requestPermission();if(data)render()}}
+load();setInterval(load,REMOTE?60000:15000);
+</script></body></html>
