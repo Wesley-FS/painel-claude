@@ -169,7 +169,8 @@ function checkAlerts(windows) {
 // ---------- publicação (opcional) ----------
 // Envia só percentuais e horários ao branch "dados", sempre como um único commit, sem acumular histórico.
 const PUB = path.join(DATA, 'publicacao');
-let publishing = false, lastTry = 0;
+// Sai na hora se um aviso mudou, em até 2 minutos se o percentual mudou, e a cada "minutos" se nada mudou.
+let publishing = false, lastTry = 0, lastSent = '';
 const git = (...args) => new Promise((resolve, reject) => execFile('git', ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', ...args], {
   cwd: PUB, windowsHide: true, timeout: 60000,
   env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never',
@@ -180,7 +181,9 @@ async function publish(force) {
   const { repositorio, minutos } = config.publicar || {};
   if (!repositorio || FAKE || publishing) return;
   const every = Math.max(5, Number(minutos) || 10) * 6e4;
-  if (!force && Date.now() - lastTry < every - 5000) return;
+  const current = status.windows.map(w => w.key + w.pct).join();
+  const wait = current === lastSent ? every : 12e4;
+  if (!force && Date.now() - lastTry < wait - 5000) return;
   publishing = true; lastTry = Date.now();
   try {
     const seen = new Set();
@@ -193,6 +196,7 @@ async function publish(force) {
     await git('add', 'status.json');
     const commit = await git('commit-tree', await git('write-tree'), '-m', 'Consumo atual');
     await git('push', '-q', '--force', repositorio, commit + ':refs/heads/dados');
+    lastSent = current;
     status.publicacao = { em: Date.now(), erro: null };
   } catch (e) {
     status.publicacao = { em: status.publicacao?.em || null, erro: e.message };

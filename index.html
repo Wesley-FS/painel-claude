@@ -43,6 +43,9 @@ let hours=24,data=null,formReady=false;
 // Fora desta máquina (GitHub Pages) a página só lê os números publicados no branch "dados".
 const REMOTE=!['localhost','127.0.0.1'].includes(location.hostname);
 const SOURCE=REMOTE&&`https://raw.githubusercontent.com/${location.hostname.split('.')[0]}/${location.pathname.split('/')[1]}/dados/status.json`;
+// A API do GitHub é mais atual que o endereço raw (cache de 5 min), mas aceita só 60 consultas por hora: fica para a abertura e o botão.
+const FRESH=REMOTE&&`https://api.github.com/repos/${location.hostname.split('.')[0]}/${location.pathname.split('/')[1]}/contents/status.json?ref=dados`;
+let full=null;
 const COL=['--s1','--s2','--s3'];
 const fmt=(t,o)=>new Date(t).toLocaleString('pt-BR',o);
 const day=t=>fmt(t,{weekday:'short',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -65,7 +68,7 @@ function render(){
 <div>${w.old?'Já renovou. Aguardando nova leitura':w.resetsAt?`Renova em <b>${left(w.resetsAt)}</b> <span class="muted">(${day(w.resetsAt)})</span>`:'Janela ainda não iniciada'}</div>
 <div class="muted">${w.old?'':w.hitsAt?`▲ No ritmo atual, chega a 100% em ${left(w.hitsAt)}, antes de renovar`:w.hitsAt===null?'No ritmo atual, não estoura antes de renovar':'Previsão disponível após mais algumas leituras'}</div></div>`}).join('');
   if(!formReady){const f=$('#form');[f.a.value,f.b.value,f.c.value]=data.avisos;f.n.checked=data.notificar;formReady=true}
-  $('#foot').textContent=REMOTE?'Os percentuais são da conta inteira, somando todas as máquinas. Podem chegar com até 15 minutos de atraso.':`Os percentuais são da conta inteira, somando todas as máquinas. Nesta máquina (${data.host}): ${data.local['24h']||0} requisições em 24h, ${data.local['7d']||0} em 7 dias.`+(data.publicacao?data.publicacao.erro?` Falha ao enviar para o GitHub: ${data.publicacao.erro}`:` Enviado ao GitHub às ${fmt(data.publicacao.em,{timeStyle:'short'})}.`:'');
+  $('#foot').textContent=REMOTE?'Os percentuais são da conta inteira, somando todas as máquinas. Quando o uso muda, os números chegam em alguns minutos. O botão busca o último envio, mas não aciona uma leitura nova.':`Os percentuais são da conta inteira, somando todas as máquinas. Nesta máquina (${data.host}): ${data.local['24h']||0} requisições em 24h, ${data.local['7d']||0} em 7 dias.`+(data.publicacao?data.publicacao.erro?` Falha ao enviar para o GitHub: ${data.publicacao.erro}`:` Enviado ao GitHub às ${fmt(data.publicacao.em,{timeStyle:'short'})}.`:'');
   if(REMOTE)alertHere(ws);
   chart();
 }
@@ -91,13 +94,13 @@ function alertHere(ws){
     if(on)st[w.key]=l}
   localStorage.avisos=JSON.stringify(st);
 }
-async function loadRemote(){try{const r=await fetch(SOURCE+'?t='+Math.floor(Date.now()/6e4));if(!r.ok)throw 0;const d=await r.json();d.history=d.history.filter(s=>s.t>Date.now()-hours*36e5);data=d;render()}catch{$('#erro').hidden=false;$('#erro').textContent='Não consegui ler os números publicados. Vou tentar de novo em um minuto.'}}
-async function load(){if(REMOTE)return loadRemote();try{data=await(await fetch('/api/status?h='+hours)).json();render()}catch{$('#erro').hidden=false;$('#erro').textContent='O painel foi fechado nesta máquina. Abra o iniciar.cmd de novo.'}}
+async function loadRemote(fresh){try{let r=fresh&&await fetch(FRESH,{headers:{accept:'application/vnd.github.raw+json'},cache:'no-cache'}).catch(()=>null);if(!r||!r.ok)r=await fetch(SOURCE,{cache:'no-cache'});if(!r.ok)throw 0;const d=await r.json();if(!full||d.updatedAt>full.updatedAt)full=d;data={...full,history:full.history.filter(s=>s.t>Date.now()-hours*36e5)};render()}catch{$('#erro').hidden=false;$('#erro').textContent='Não consegui ler os números publicados. Vou tentar de novo em um minuto.'}}
+async function load(fresh){if(REMOTE)return loadRemote(fresh===true);try{data=await(await fetch('/api/status?h='+hours)).json();render()}catch{$('#erro').hidden=false;$('#erro').textContent='O painel foi fechado nesta máquina. Abra o iniciar.cmd de novo.'}}
 const post=(u,b)=>fetch(u,{method:'POST',body:b?JSON.stringify(b):undefined});
-$('#refresh').onclick=async e=>{const b=e.currentTarget;b.disabled=true;b.textContent='Lendo…';if(!REMOTE)try{await post('/api/atualizar')}catch{}await load();b.disabled=false;b.textContent='Atualizar agora'};
+$('#refresh').onclick=async e=>{const b=e.currentTarget;b.disabled=true;b.textContent='Lendo…';const before=full&&full.updatedAt;if(!REMOTE)try{await post('/api/atualizar')}catch{}await load(true);b.disabled=false;b.textContent='Atualizar agora';if(REMOTE&&full&&full.updatedAt===before)$('#when').textContent+=' · ainda não há envio mais novo'};
 document.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{hours=+b.dataset.h;document.querySelectorAll('[data-h]').forEach(o=>o.setAttribute('aria-pressed',o===b));load()});
 $('#test').onclick=async()=>{const r=await(await post('/api/testar')).json();$('#msg').textContent=r.ok?'Aviso enviado. Se não apareceu, veja se o Não Perturbe está ligado.':'O sistema recusou o aviso.'};
 $('#form').onsubmit=async e=>{e.preventDefault();const f=e.target,r=await post('/api/config',{avisos:[f.a.value,f.b.value,f.c.value],notificar:f.n.checked}),j=await r.json();$('#msg').textContent=r.ok?'Salvo.':j.error;if(r.ok){formReady=false;load()}};
 addEventListener('resize',()=>data&&chart());if(REMOTE){$('#avisos').hidden=true;$('#allow').onclick=async()=>{await Notification.requestPermission();if(data)render()}}
-load();setInterval(load,REMOTE?60000:15000);
+load(true);setInterval(load,REMOTE?60000:15000);
 </script></body></html>
