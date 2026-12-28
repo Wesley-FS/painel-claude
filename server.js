@@ -170,7 +170,7 @@ function checkAlerts(windows) {
 // Envia só percentuais e horários ao branch "dados", sempre como um único commit, sem acumular histórico.
 const PUB = path.join(DATA, 'publicacao');
 let publishing = false, lastTry = 0;
-const git = (...args) => new Promise((resolve, reject) => execFile('git', ['-c', 'core.autocrlf=false', ...args], {
+const git = (...args) => new Promise((resolve, reject) => execFile('git', ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', ...args], {
   cwd: PUB, windowsHide: true, timeout: 60000,
   env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never',
     GIT_AUTHOR_NAME: 'painel', GIT_AUTHOR_EMAIL: 'painel@users.noreply.github.com', GIT_COMMITTER_NAME: 'painel', GIT_COMMITTER_EMAIL: 'painel@users.noreply.github.com' },
